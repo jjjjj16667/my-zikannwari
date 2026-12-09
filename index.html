@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>自分の時間割</title>
+  <style>
+    body {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 20px;
+      font-family: sans-serif;
+      color: #222;
+      background: #f5f7fb;
+    }
+    h1 { color: #3156c9; }
+    section {
+      margin: 18px 0;
+      padding: 16px;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px #0001;
+    }
+    input, select, button {
+      box-sizing: border-box;
+      padding: 9px;
+      font: inherit;
+      border: 1px solid #bbb;
+      border-radius: 6px;
+    }
+    input[type="text"] { width: 100%; }
+    button {
+      border: 0;
+      color: white;
+      background: #3156c9;
+      cursor: pointer;
+    }
+    button.delete { background: #b33; }
+    .day {
+      margin: 12px 0;
+      padding: 12px;
+      background: #f5f7fb;
+      border-radius: 8px;
+    }
+    .lesson-input {
+      display: grid;
+      grid-template-columns: 55px 1fr;
+      gap: 8px;
+      align-items: center;
+      margin: 6px 0;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td {
+      padding: 9px;
+      text-align: left;
+      border-bottom: 1px solid #ddd;
+    }
+    .muted { color: #666; }
+    .override-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin: 8px 0;
+    }
+    @media (max-width: 500px) {
+      body { padding: 12px; }
+      section { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>自分の時間割</h1>
+  <p class="muted">通常の時間割と、特定の日だけの変更を保存できます。</p>
+
+  <section>
+    <h2>通常の時間割</h2>
+    <p class="muted">授業名を入力してください。例：ｺｸｺﾞ、ｽｳｶﾞｸ</p>
+    <div id="baseSchedule"></div>
+  </section>
+
+  <section>
+    <h2>日付を選んで時間割を見る</h2>
+    <label for="viewDate">日付：</label>
+    <input id="viewDate" type="date">
+    <div id="scheduleView"></div>
+  </section>
+
+  <section>
+    <h2>日付だけ変更</h2>
+    <p class="muted">指定した日・時限だけ、通常の授業を置き換えます。</p>
+    <form id="changeForm">
+      <p>
+        <label for="changeDate">日付：</label><br>
+        <input id="changeDate" type="date" required>
+      </p>
+      <p>
+        <label for="changePeriod">時限：</label><br>
+        <select id="changePeriod"></select>
+      </p>
+      <p>
+        <label for="newSubject">変更後の授業名：</label><br>
+        <input id="newSubject" type="text" placeholder="例：ﾘｶ" required>
+      </p>
+      <button type="submit">この日だけ変更する</button>
+    </form>
+    <div id="changeMessage" class="muted"></div>
+    <h3>登録した変更</h3>
+    <div id="overrideList"></div>
+  </section>
+
+  <script>
+    const DAYS = [
+      { name: "月曜日", count: 6 },
+      { name: "火曜日", count: 6 },
+      { name: "水曜日", count: 5 },
+      { name: "木曜日", count: 6 },
+      { name: "金曜日", count: 6 }
+    ];
+    const STORAGE_KEY = "my-timetable-data";
+
+    function loadData() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (saved && saved.base && saved.overrides) return saved;
+      } catch (_) {}
+      return { base: {}, overrides: {} };
+    }
+
+    let data = loadData();
+
+    function saveData() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
+    function localDateString(date = new Date()) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function dateInfo(value) {
+      if (!value) return null;
+      const [year, month, day] = value.split("-").map(Number);
+      const date = new Date(year, month - 1, day);
+      const weekday = date.getDay(); // 日曜=0、月曜=1 ... 土曜=6
+      if (weekday < 1 || weekday > 5) return { weekend: true };
+      const index = weekday - 1;
+      return { weekend: false, index, day: DAYS[index] };
+    }
+
+    function subjectKey(dayIndex, period) {
+      return `${dayIndex}-${period}`;
+    }
+
+    function renderBaseSchedule() {
+      const root = document.getElementById("baseSchedule");
+      root.innerHTML = "";
+
+      DAYS.forEach((day, dayIndex) => {
+        const panel = document.createElement("div");
+        panel.className = "day";
+        const heading = document.createElement("strong");
+        heading.textContent = day.name;
+        panel.appendChild(heading);
+
+        for (let period = 1; period <= day.count; period++) {
+          const row = document.createElement("label");
+          row.className = "lesson-input";
+
+          const periodLabel = document.createElement("span");
+          periodLabel.textContent = `${period}時間目`;
+
+          const input = document.createElement("input");
+          input.type = "text";
+          input.placeholder = "授業名（例：ｺｸｺﾞ）";
+          input.value = data.base[subjectKey(dayIndex, period)] || "";
+          input.addEventListener("input", () => {
+            data.base[subjectKey(dayIndex, period)] = input.value;
+            saveData();
+            renderScheduleView();
+          });
+
+          row.append(periodLabel, input);
+          panel.appendChild(row);
+        }
+        root.appendChild(panel);
+      });
+    }
+
+    function renderScheduleView() {
+      const dateValue = document.getElementById("viewDate").value;
+      const root = document.getElementById("scheduleView");
+      const info = dateInfo(dateValue);
+
+      if (!info) {
+        root.textContent = "日付を選んでください。";
+        return;
+      }
+      if (info.weekend) {
+        root.textContent = "時間割は月曜日から金曜日までです。";
+        return;
+      }
+
+      const table = document.createElement("table");
+      table.innerHTML = "<thead><tr><th>時限</th><th>授業</th></tr></thead>";
+      const body = document.createElement("tbody");
+
+      for (let period = 1; period <= info.day.count; period++) {
+        const key = `${dateValue}|${period}`;
+        const normal = data.base[subjectKey(info.index, period)] || "未入力";
+        const changed = data.overrides[key];
+        const row = document.createElement("tr");
+        const periodCell = document.createElement("td");
+        const subjectCell = document.createElement("td");
+        periodCell.textContent = `${period}時間目`;
+        subjectCell.textContent = changed || normal;
+        if (changed) subjectCell.title = `通常：${normal}`;
+        row.append(periodCell, subjectCell);
+        body.appendChild(row);
+      }
+
+      table.appendChild(body);
+      root.replaceChildren(table);
+    }
+
+    function updatePeriodOptions() {
+      const dateValue = document.getElementById("changeDate").value;
+      const info = dateInfo(dateValue);
+      const select = document.getElementById("changePeriod");
+      select.innerHTML = "";
+
+      if (!info || info.weekend) {
+        const option = document.createElement("option");
+        option.textContent = "平日の日付を選んでください";
+        option.value = "";
+        select.appendChild(option);
+        return;
+      }
+
+      for (let period = 1; period <= info.day.count; period++) {
+        const option = document.createElement("option");
+        option.value = String(period);
+        option.textContent = `${period}時間目`;
+        select.appendChild(option);
+      }
+    }
+
+    function renderOverrideList() {
+      const root = document.getElementById("overrideList");
+      root.innerHTML = "";
+      const entries = Object.entries(data.overrides).sort(([a], [b]) => a.localeCompare(b));
+
+      if (entries.length === 0) {
+        root.textContent = "まだ変更はありません。";
+        return;
+      }
+
+      entries.forEach(([key, subject]) => {
+        const [date, periodText] = key.split("|");
+        const row = document.createElement("div");
+        row.className = "override-row";
+
+        const label = document.createElement("span");
+        label.textContent = `${date}・${periodText}時間目 → ${subject}`;
+
+        const button = document.createElement("button");
+        button.className = "delete";
+        button.type = "button";
+        button.textContent = "元に戻す";
+        button.addEventListener("click", () => {
+          delete data.overrides[key];
+          saveData();
+          renderScheduleView();
+          renderOverrideList();
+        });
+
+        row.append(label, button);
+        root.appendChild(row);
+      });
+    }
+
+    const today = localDateString();
+    document.getElementById("viewDate").value = today;
+    document.getElementById("changeDate").value = today;
+
+    document.getElementById("viewDate").addEventListener("change", renderScheduleView);
+    document.getElementById("changeDate").addEventListener("change", updatePeriodOptions);
+
+    document.getElementById("changeForm").addEventListener("submit", (event) => {
+      event.preventDefault();
+
+      const date = document.getElementById("changeDate").value;
+      const period = document.getElementById("changePeriod").value;
+      const subject = document.getElementById("newSubject").value.trim();
+      const info = dateInfo(date);
+
+      if (!info || info.weekend || !period || !subject) {
+        document.getElementById("changeMessage").textContent =
+          "平日の日付・時限・授業名を入力してください。";
+        return;
+      }
+
+      data.overrides[`${date}|${period}`] = subject;
+      saveData();
+      document.getElementById("viewDate").value = date;
+      document.getElementById("newSubject").value = "";
+      document.getElementById("changeMessage").textContent =
+        `${date}の${period}時間目を「${subject}」に変更しました。`;
+      renderScheduleView();
+      renderOverrideList();
+    });
+
+    renderBaseSchedule();
+    updatePeriodOptions();
+    renderScheduleView();
+    renderOverrideList();
+  </script>
+</body>
+</html>
